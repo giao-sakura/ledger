@@ -3,13 +3,10 @@ package com.example.ledger.ui;
 import android.app.DatePickerDialog;
 import android.content.Context;
 import android.os.Bundle;
-import android.text.Editable;
-import android.text.InputFilter;
-import android.text.Spanned;
-import android.text.TextWatcher;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -60,6 +57,8 @@ public class EditorSheet extends BottomSheetDialogFragment {
     private int currentType = Transaction.EXPENSE;
     private String selectedKey;
     private LocalDate selectedDate = LocalDate.now();
+    private String expression = "";
+    private boolean evaluated;
 
     public static void open(androidx.fragment.app.FragmentManager manager, @Nullable Transaction transaction) {
         EditorSheet sheet = new EditorSheet();
@@ -105,33 +104,17 @@ public class EditorSheet extends BottomSheetDialogFragment {
 
         binding.title.setText(id > 0 ? R.string.edit_entry : R.string.new_entry);
         binding.deleteButton.setVisibility(id > 0 ? View.VISIBLE : View.GONE);
-        binding.amount.setFilters(new InputFilter[]{new MoneyInputFilter()});
         long amount = args.getLong(EXTRA_AMOUNT);
         if (amount > 0) {
-            binding.amount.setText(Money.plain(amount));
-            binding.amount.setSelection(binding.amount.getText().length());
+            String plain = Money.evaluate(Money.plain(amount));
+            expression = plain == null ? "" : plain;
         }
+        renderExpression();
+        bindKeys();
         String note = args.getString(EXTRA_NOTE);
         if (note != null) {
             binding.note.setText(note);
         }
-        binding.amount.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
-            }
-
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {
-            }
-
-            @Override
-            public void afterTextChanged(Editable s) {
-                if (binding != null) {
-                    binding.amountError.setVisibility(View.GONE);
-                }
-            }
-        });
-
         currentType = initialType;
         selectedKey = initialCategory;
         binding.typeToggle.check(initialType == Transaction.INCOME ? R.id.typeIncome : R.id.typeExpense);
@@ -169,10 +152,12 @@ public class EditorSheet extends BottomSheetDialogFragment {
         binding.dateRow.setOnClickListener(v -> pickDate());
         binding.saveButton.setOnClickListener(v -> save());
         binding.deleteButton.setOnClickListener(v -> confirmDelete());
-
-        if (id == 0) {
-            binding.amount.post(this::showAmountKeyboard);
-        }
+        binding.amountRow.setOnClickListener(v -> showCalculator());
+        binding.note.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus) {
+                showSystemKeyboard();
+            }
+        });
     }
 
     @Override
@@ -186,7 +171,43 @@ public class EditorSheet extends BottomSheetDialogFragment {
                 behavior.setSkipCollapsed(true);
                 behavior.setState(BottomSheetBehavior.STATE_EXPANDED);
             }
+            if (dialog.getWindow() != null) {
+                dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            }
         }
+    }
+
+    private void showCalculator() {
+        if (binding == null) {
+            return;
+        }
+        binding.keypad.setVisibility(View.VISIBLE);
+        InputMethodManager manager = inputMethod();
+        if (manager != null) {
+            manager.hideSoftInputFromWindow(binding.getRoot().getWindowToken(), 0);
+        }
+        binding.note.clearFocus();
+    }
+
+    private void showSystemKeyboard() {
+        if (binding == null) {
+            return;
+        }
+        binding.keypad.setVisibility(View.GONE);
+        binding.note.requestFocus();
+        binding.note.post(() -> {
+            if (binding == null) {
+                return;
+            }
+            InputMethodManager manager = inputMethod();
+            if (manager != null) {
+                manager.showSoftInput(binding.note, InputMethodManager.SHOW_IMPLICIT);
+            }
+        });
+    }
+
+    private InputMethodManager inputMethod() {
+        return (InputMethodManager) requireContext().getSystemService(Context.INPUT_METHOD_SERVICE);
     }
 
     @Override
@@ -195,15 +216,112 @@ public class EditorSheet extends BottomSheetDialogFragment {
         super.onDestroyView();
     }
 
-    private void showAmountKeyboard() {
+    private void bindKeys() {
+        binding.key0.setOnClickListener(v -> appendDigit('0'));
+        binding.key1.setOnClickListener(v -> appendDigit('1'));
+        binding.key2.setOnClickListener(v -> appendDigit('2'));
+        binding.key3.setOnClickListener(v -> appendDigit('3'));
+        binding.key4.setOnClickListener(v -> appendDigit('4'));
+        binding.key5.setOnClickListener(v -> appendDigit('5'));
+        binding.key6.setOnClickListener(v -> appendDigit('6'));
+        binding.key7.setOnClickListener(v -> appendDigit('7'));
+        binding.key8.setOnClickListener(v -> appendDigit('8'));
+        binding.key9.setOnClickListener(v -> appendDigit('9'));
+        binding.keyDot.setOnClickListener(v -> appendDot());
+        binding.keyAdd.setOnClickListener(v -> appendOperator('+'));
+        binding.keySubtract.setOnClickListener(v -> appendOperator('-'));
+        binding.keyDelete.setOnClickListener(v -> backspace());
+        binding.keyEquals.setOnClickListener(v -> equals());
+        binding.keypad.setClipToOutline(true);
+    }
+
+    private void appendDigit(char digit) {
+        if (evaluated) {
+            expression = "";
+            evaluated = false;
+        }
+        if (expression.length() >= 48) {
+            return;
+        }
+        String number = currentNumber();
+        if (number.contains(".")) {
+            if (number.length() - number.indexOf('.') - 1 >= 2) {
+                return;
+            }
+        } else if (number.length() >= 8) {
+            return;
+        }
+        if ("0".equals(number)) {
+            expression = expression.substring(0, expression.length() - 1);
+        }
+        expression += digit;
+        renderExpression();
+    }
+
+    private void appendDot() {
+        if (evaluated) {
+            expression = "";
+            evaluated = false;
+        }
+        String number = currentNumber();
+        if (number.contains(".")) {
+            return;
+        }
+        if (number.isEmpty()) {
+            expression += "0";
+        }
+        expression += ".";
+        renderExpression();
+    }
+
+    private void appendOperator(char operator) {
+        if (expression.isEmpty()) {
+            return;
+        }
+        evaluated = false;
+        if (expression.endsWith(".")) {
+            expression = expression.substring(0, expression.length() - 1);
+        }
+        if (expression.endsWith("+") || expression.endsWith("-")) {
+            expression = expression.substring(0, expression.length() - 1) + operator;
+        } else {
+            expression += operator;
+        }
+        renderExpression();
+    }
+
+    private void backspace() {
+        evaluated = false;
+        if (!expression.isEmpty()) {
+            expression = expression.substring(0, expression.length() - 1);
+        }
+        renderExpression();
+    }
+
+    private void equals() {
+        String result = Money.evaluate(expression);
+        if (result == null) {
+            if (binding != null) {
+                binding.amountError.setVisibility(View.VISIBLE);
+            }
+            return;
+        }
+        expression = result;
+        evaluated = true;
+        renderExpression();
+    }
+
+    private String currentNumber() {
+        int cut = Math.max(expression.lastIndexOf('+'), expression.lastIndexOf('-'));
+        return cut < 0 ? expression : expression.substring(cut + 1);
+    }
+
+    private void renderExpression() {
         if (binding == null) {
             return;
         }
-        binding.amount.requestFocus();
-        InputMethodManager manager = (InputMethodManager) requireContext().getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (manager != null) {
-            manager.showSoftInput(binding.amount, InputMethodManager.SHOW_IMPLICIT);
-        }
+        binding.amount.setText(expression);
+        binding.amountError.setVisibility(View.GONE);
     }
 
     private void tintAmount(int type) {
@@ -322,10 +440,10 @@ public class EditorSheet extends BottomSheetDialogFragment {
         if (binding == null) {
             return;
         }
-        long cents = Money.parseYuan(binding.amount.getText().toString());
+        String evaluatedAmount = Money.evaluate(expression);
+        long cents = evaluatedAmount == null ? -1L : Money.parseYuan(evaluatedAmount);
         if (cents < 0 || selectedKey == null) {
             binding.amountError.setVisibility(View.VISIBLE);
-            binding.amount.requestFocus();
             return;
         }
         Bundle result = new Bundle();
@@ -369,20 +487,4 @@ public class EditorSheet extends BottomSheetDialogFragment {
                 .show();
     }
 
-    private static final class MoneyInputFilter implements InputFilter {
-        @Override
-        public CharSequence filter(CharSequence source, int start, int end, Spanned dest, int dstart, int dend) {
-            StringBuilder next = new StringBuilder();
-            next.append(dest.subSequence(0, dstart));
-            next.append(source.subSequence(start, end));
-            next.append(dest.subSequence(dend, dest.length()));
-            if (next.length() == 0) {
-                return null;
-            }
-            if (next.toString().matches("\\d{0,8}(\\.\\d{0,2})?")) {
-                return null;
-            }
-            return "";
-        }
-    }
 }

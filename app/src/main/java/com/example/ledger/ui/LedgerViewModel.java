@@ -23,8 +23,10 @@ public class LedgerViewModel extends AndroidViewModel {
     private final LedgerRepository repository;
     private final CategoryStore categoryStore;
     private final MutableLiveData<LedgerUiState> ui = new MutableLiveData<>();
+    private final MutableLiveData<ChartUiState> chart = new MutableLiveData<>();
     private final MutableLiveData<List<Category>> categories = new MutableLiveData<>();
     private final List<Transaction> cache = new ArrayList<>();
+    private final List<Transaction> chartCache = new ArrayList<>();
     private LocalDate rangeStartDate;
     private LocalDate rangeEndDate;
     private int filter = LedgerUiState.FILTER_ALL;
@@ -32,6 +34,13 @@ public class LedgerViewModel extends AndroidViewModel {
     private int loadGeneration;
     private long rangeStart;
     private long rangeEnd;
+    private LocalDate chartStartDate;
+    private LocalDate chartEndDate;
+    private int chartType = Transaction.EXPENSE;
+    private boolean chartLoaded;
+    private int chartGeneration;
+    private long chartStart;
+    private long chartEnd;
 
     public LedgerViewModel(Application application) {
         super(application);
@@ -41,13 +50,34 @@ public class LedgerViewModel extends AndroidViewModel {
         YearMonth current = YearMonth.now();
         rangeStartDate = current.atDay(1);
         rangeEndDate = current.atEndOfMonth();
+        chartStartDate = current.atDay(1);
+        chartEndDate = current.atEndOfMonth();
         updateRange();
+        updateChartRange();
         publish();
+        publishChart();
         reload();
+        reloadChart();
     }
 
     public LiveData<LedgerUiState> getUi() {
         return ui;
+    }
+
+    public LiveData<ChartUiState> getChart() {
+        return chart;
+    }
+
+    public LocalDate getChartStart() {
+        return chartStartDate;
+    }
+
+    public LocalDate getChartEnd() {
+        return chartEndDate;
+    }
+
+    public int getChartType() {
+        return chartType;
     }
 
     public LiveData<List<Category>> getCategories() {
@@ -98,6 +128,7 @@ public class LedgerViewModel extends AndroidViewModel {
         categoryStore.add(created);
         categories.setValue(categoryStore.all());
         publish();
+        publishChart();
         return created;
     }
 
@@ -139,6 +170,43 @@ public class LedgerViewModel extends AndroidViewModel {
         publish();
     }
 
+    public void shiftChart(int delta) {
+        if (isFullMonth(chartStartDate, chartEndDate)) {
+            YearMonth target = YearMonth.from(chartStartDate).plusMonths(delta);
+            setChartRange(target.atDay(1), target.atEndOfMonth());
+            return;
+        }
+        setChartRange(shiftDate(chartStartDate, delta), shiftDate(chartEndDate, delta));
+    }
+
+    public void goToCurrentChartMonth() {
+        YearMonth now = YearMonth.now();
+        setChartRange(now.atDay(1), now.atEndOfMonth());
+    }
+
+    public void setChartRange(LocalDate start, LocalDate end) {
+        if (start == null || end == null || end.isBefore(start)) {
+            return;
+        }
+        if (start.equals(chartStartDate) && end.equals(chartEndDate)) {
+            return;
+        }
+        chartStartDate = start;
+        chartEndDate = end;
+        reloadChartRange();
+    }
+
+    public void setChartType(int type) {
+        if (type != Transaction.EXPENSE && type != Transaction.INCOME) {
+            return;
+        }
+        if (type == chartType) {
+            return;
+        }
+        chartType = type;
+        publishChart();
+    }
+
     public void save(long id, int type, long amountCents, String categoryKey, String note, long occurredAt) {
         Transaction transaction = new Transaction();
         transaction.id = id;
@@ -148,24 +216,42 @@ public class LedgerViewModel extends AndroidViewModel {
         transaction.note = note == null ? "" : note.trim();
         transaction.occurredAt = occurredAt;
         loadGeneration++;
-        repository.save(transaction, this::reload);
+        chartGeneration++;
+        repository.save(transaction, () -> {
+            reload();
+            reloadChart();
+        });
     }
 
     public void remove(Transaction transaction) {
         Transaction snapshot = transaction.copy();
         loadGeneration++;
+        chartGeneration++;
         cache.removeIf(item -> item.id == snapshot.id);
+        chartCache.removeIf(item -> item.id == snapshot.id);
         publish();
-        repository.delete(snapshot, this::reload);
+        publishChart();
+        repository.delete(snapshot, () -> {
+            reload();
+            reloadChart();
+        });
     }
 
     public void restore(Transaction transaction) {
         loadGeneration++;
+        chartGeneration++;
         if (transaction.occurredAt >= rangeStart && transaction.occurredAt < rangeEnd) {
             cache.add(transaction);
             publish();
         }
-        repository.insert(transaction, this::reload);
+        if (transaction.occurredAt >= chartStart && transaction.occurredAt < chartEnd) {
+            chartCache.add(transaction);
+            publishChart();
+        }
+        repository.insert(transaction, () -> {
+            reload();
+            reloadChart();
+        });
     }
 
     @Override
@@ -186,10 +272,24 @@ public class LedgerViewModel extends AndroidViewModel {
         return target.atDay(day);
     }
 
+    private void reloadChartRange() {
+        updateChartRange();
+        chartCache.clear();
+        chartLoaded = false;
+        publishChart();
+        reloadChart();
+    }
+
     private void updateRange() {
         ZoneId zone = ZoneId.systemDefault();
         rangeStart = rangeStartDate.atStartOfDay(zone).toInstant().toEpochMilli();
         rangeEnd = rangeEndDate.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli();
+    }
+
+    private void updateChartRange() {
+        ZoneId zone = ZoneId.systemDefault();
+        chartStart = chartStartDate.atStartOfDay(zone).toInstant().toEpochMilli();
+        chartEnd = chartEndDate.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli();
     }
 
     private void reload() {
@@ -207,6 +307,21 @@ public class LedgerViewModel extends AndroidViewModel {
         });
     }
 
+    private void reloadChart() {
+        final int generation = ++chartGeneration;
+        final long start = chartStart;
+        final long end = chartEnd;
+        repository.listBetween(start, end, list -> {
+            if (generation != chartGeneration) {
+                return;
+            }
+            chartCache.clear();
+            chartCache.addAll(list);
+            chartLoaded = true;
+            publishChart();
+        });
+    }
+
     private void publish() {
         ui.setValue(LedgerUiState.create(
                 rangeStartDate,
@@ -214,6 +329,17 @@ public class LedgerViewModel extends AndroidViewModel {
                 filter,
                 cache,
                 loaded,
+                getApplication()
+        ));
+    }
+
+    private void publishChart() {
+        chart.setValue(ChartUiState.create(
+                chartStartDate,
+                chartEndDate,
+                chartType,
+                chartCache,
+                chartLoaded,
                 getApplication()
         ));
     }

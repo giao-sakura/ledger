@@ -34,6 +34,18 @@ public class MoneyTest {
     }
 
     @Test
+    public void evaluatesAdditionAndSubtraction() {
+        assertEquals("88", Money.evaluate("23+65"));
+        assertEquals("18", Money.evaluate("23-5"));
+        assertEquals("6", Money.evaluate("1+2+3"));
+        assertEquals("10.25", Money.evaluate("10.5-0.25"));
+        assertEquals("23", Money.evaluate("23+"));
+        assertEquals(null, Money.evaluate("5-5"));
+        assertEquals(null, Money.evaluate("5-8"));
+        assertEquals(null, Money.evaluate(""));
+    }
+
+    @Test
     public void plainOmitsGrouping() {
         assertEquals("10.00", Money.plain(1000L));
         assertEquals("10.10", Money.plain(1010L));

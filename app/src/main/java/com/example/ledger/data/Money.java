@@ -59,4 +59,46 @@ public final class Money {
             return -1L;
         }
     }
+
+    public static String evaluate(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String text = raw.trim();
+        if (text.endsWith("+") || text.endsWith("-") || text.endsWith(".")) {
+            text = text.substring(0, text.length() - 1);
+        }
+        if (text.isEmpty()) {
+            return null;
+        }
+        BigDecimal total = BigDecimal.ZERO;
+        int sign = 1;
+        int index = 0;
+        while (index < text.length()) {
+            int next = index;
+            while (next < text.length() && text.charAt(next) != '+' && text.charAt(next) != '-') {
+                next++;
+            }
+            if (next == index) {
+                return null;
+            }
+            BigDecimal number;
+            try {
+                number = new BigDecimal(text.substring(index, next));
+            } catch (NumberFormatException error) {
+                return null;
+            }
+            total = total.add(sign < 0 ? number.negate() : number);
+            if (next >= text.length()) {
+                break;
+            }
+            sign = text.charAt(next) == '-' ? -1 : 1;
+            index = next + 1;
+        }
+        total = total.setScale(2, RoundingMode.HALF_UP);
+        if (total.signum() <= 0 || total.compareTo(MAX) > 0) {
+            return null;
+        }
+        return total.stripTrailingZeros().toPlainString();
+    }
 }

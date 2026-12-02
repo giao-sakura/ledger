@@ -12,13 +12,15 @@ public final class WardrobeUi {
     public final List<com.example.ledger.data.WishItem> wishes;
     public final String city;
     public final boolean loaded;
+    public final List<String> colors;
 
-    public WardrobeUi(List<ClothingItem> clothes, List<OutfitCard> outfits, List<com.example.ledger.data.WishItem> wishes, String city, boolean loaded) {
+    public WardrobeUi(List<ClothingItem> clothes, List<OutfitCard> outfits, List<com.example.ledger.data.WishItem> wishes, String city, boolean loaded, List<String> colors) {
         this.clothes = clothes;
         this.outfits = outfits;
         this.wishes = wishes;
         this.city = city;
         this.loaded = loaded;
+        this.colors = colors;
     }
 
     public static final class OutfitCard {

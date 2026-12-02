@@ -210,7 +210,19 @@ public class WardrobeViewModel extends AndroidViewModel {
     }
 
     private void publish() {
-        ui.postValue(new WardrobeUi(filteredClothes(), outfitCards(), wishes, cities.city(), loaded));
+        ui.postValue(new WardrobeUi(filteredClothes(), outfitCards(), wishes, cities.city(), loaded, usedColors()));
+    }
+
+    private List<String> usedColors() {
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < clothes.size(); i++) {
+            String name = clothes.get(i).color == null ? "" : clothes.get(i).color.trim();
+            if (name.isEmpty() || names.contains(name)) {
+                continue;
+            }
+            names.add(name);
+        }
+        return names;
     }
 
     private List<ClothingItem> filteredClothes() {

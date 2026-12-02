@@ -4,6 +4,8 @@ import android.app.DatePickerDialog;
 import android.content.Intent;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.View;
@@ -23,16 +25,21 @@ import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.example.ledger.data.Category;
 import com.example.ledger.data.ClothingItem;
 import com.example.ledger.data.DiaryEntry;
+import com.example.ledger.data.Money;
 import com.example.ledger.data.Transaction;
 import com.example.ledger.data.WishItem;
 import com.example.ledger.databinding.ActivityMainBinding;
+import com.example.ledger.databinding.ItemChartRankBinding;
+import com.example.ledger.ui.ChartUiState;
 import com.example.ledger.ui.DiaryAdapter;
 import com.example.ledger.ui.DiarySheet;
 import com.example.ledger.ui.DiaryUiState;
 import com.example.ledger.ui.DiaryViewModel;
 import com.example.ledger.ui.EditorSheet;
+import com.example.ledger.ui.LabeledDonutView;
 import com.example.ledger.ui.LedgerAdapter;
 import com.example.ledger.ui.LedgerUiState;
 import com.example.ledger.ui.LedgerViewModel;
@@ -49,16 +56,19 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 public class MainActivity extends AppCompatActivity {
     private static final int SECTION_LEDGER = 0;
     private static final int SECTION_DIARY = 1;
     private static final int SECTION_WARDROBE = 2;
+    private static final int SECTION_CHARTS = 3;
     private static final int TAB_CLOTHES = 0;
     private static final int TAB_OUTFITS = 1;
     private static final int TAB_WISHES = 2;
     private static final String[] CLOTHING_CATEGORIES = {"外套", "内搭", "裤子", "裙子", "鞋子", "配饰"};
-    private static final String[] CLOTHING_COLORS = {"黑", "白", "灰", "米", "卡其", "棕", "红", "橙", "黄", "绿", "蓝", "紫", "粉"};
 
     private ActivityMainBinding binding;
     private LedgerViewModel viewModel;
@@ -83,9 +93,11 @@ public class MainActivity extends AppCompatActivity {
     private GridLayoutManager clothingGrid;
     private int section = SECTION_LEDGER;
     private int wardrobeTab = TAB_CLOTHES;
+    private boolean syncingChart;
     private String filterCategory = "";
     private int filterSeason;
     private String filterColor = "";
+    private String shownColors = null;
     private final Paint swipePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint swipeTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private String deleteLabel;
@@ -132,13 +144,17 @@ public class MainActivity extends AppCompatActivity {
 
         binding.prevMonth.setOnClickListener(v -> shiftMonth(-1));
         binding.nextMonth.setOnClickListener(v -> shiftMonth(1));
-        binding.monthLabel.setOnClickListener(v -> showRangeDialog());
-        binding.rangeHint.setOnClickListener(v -> showRangeDialog());
+        binding.monthLabel.setOnClickListener(v -> showBillRangeDialog());
+        binding.rangeHint.setOnClickListener(v -> showBillRangeDialog());
         binding.todayButton.setOnClickListener(v -> {
             viewModel.goToCurrentMonth();
             diaryViewModel.goToCurrentMonth();
         });
-        binding.fab.setOnClickListener(v -> {
+        binding.navBills.setOnClickListener(v -> showSection(SECTION_LEDGER));
+        binding.navCharts.setOnClickListener(v -> showSection(SECTION_CHARTS));
+        binding.navDiary.setOnClickListener(v -> showSection(SECTION_DIARY));
+        binding.navWardrobe.setOnClickListener(v -> showSection(SECTION_WARDROBE));
+        binding.navAdd.setOnClickListener(v -> {
             if (section == SECTION_DIARY) {
                 DiarySheet.open(getSupportFragmentManager(), null, diaryViewModel.suggestedDate());
             } else if (section == SECTION_WARDROBE) {
@@ -147,19 +163,7 @@ public class MainActivity extends AppCompatActivity {
                 EditorSheet.open(getSupportFragmentManager(), null);
             }
         });
-        binding.sectionGroup.setOnCheckedStateChangeListener((group, checkedIds) -> {
-            if (checkedIds.isEmpty()) {
-                return;
-            }
-            int checkedId = checkedIds.get(0);
-            int next = SECTION_LEDGER;
-            if (checkedId == R.id.sectionDiary) {
-                next = SECTION_DIARY;
-            } else if (checkedId == R.id.sectionWardrobe) {
-                next = SECTION_WARDROBE;
-            }
-            showSection(next);
-        });
+        setupChartPeriod();
         binding.wardrobeTabs.setOnCheckedStateChangeListener((group, checkedIds) -> {
             if (checkedIds.isEmpty()) {
                 return;
@@ -232,6 +236,7 @@ public class MainActivity extends AppCompatActivity {
             }
         });
         viewModel.getUi().observe(this, this::render);
+        viewModel.getChart().observe(this, this::renderChart);
         diaryViewModel.getUi().observe(this, this::renderDiary);
         wardrobeViewModel.getUi().observe(this, this::renderWardrobe);
         wardrobeViewModel.getNotice().observe(this, text -> {
@@ -239,10 +244,11 @@ public class MainActivity extends AppCompatActivity {
                 return;
             }
             Snackbar snackbar = Snackbar.make(binding.main, text, Snackbar.LENGTH_LONG);
-            snackbar.setAnchorView(binding.fab);
+            snackbar.setAnchorView(binding.bottomNav);
             snackbar.show();
             wardrobeViewModel.consumeNotice();
         });
+        showSection(SECTION_LEDGER);
     }
 
     private void shiftMonth(int delta) {
@@ -253,14 +259,29 @@ public class MainActivity extends AppCompatActivity {
     private void showSection(int next) {
         section = next;
         boolean ledger = next == SECTION_LEDGER;
+        boolean charts = next == SECTION_CHARTS;
         boolean diary = next == SECTION_DIARY;
         boolean wardrobe = next == SECTION_WARDROBE;
-        binding.titleLabel.setText(diary ? R.string.section_diary : wardrobe ? R.string.section_wardrobe : R.string.title);
-        binding.monthRow.setVisibility(wardrobe ? View.GONE : View.VISIBLE);
-        binding.rangeHint.setVisibility(wardrobe ? View.GONE : View.VISIBLE);
+        int title = R.string.title;
+        if (charts) {
+            title = R.string.nav_charts;
+        } else if (diary) {
+            title = R.string.section_diary;
+        } else if (wardrobe) {
+            title = R.string.section_wardrobe;
+        }
+        binding.titleLabel.setText(title);
+        binding.monthRow.setVisibility(ledger || diary ? View.VISIBLE : View.GONE);
+        binding.rangeHint.setVisibility(ledger || diary ? View.VISIBLE : View.GONE);
         binding.summary.setVisibility(ledger ? View.VISIBLE : View.GONE);
         binding.filterGroup.setVisibility(ledger ? View.VISIBLE : View.GONE);
         binding.wardrobePanel.setVisibility(wardrobe ? View.VISIBLE : View.GONE);
+        binding.list.setVisibility(charts ? View.GONE : View.VISIBLE);
+        binding.chartPanel.setVisibility(charts ? View.VISIBLE : View.GONE);
+        paintNav(binding.navBills, ledger);
+        paintNav(binding.navCharts, charts);
+        paintNav(binding.navDiary, diary);
+        paintNav(binding.navWardrobe, wardrobe);
         LedgerUiState ledgerState = viewModel.getUi().getValue();
         DiaryUiState diaryState = diaryViewModel.getUi().getValue();
         if (ledger && ledgerState != null) {
@@ -273,33 +294,125 @@ public class MainActivity extends AppCompatActivity {
             binding.todayButton.setVisibility(View.GONE);
         }
         applyList();
+        if (charts) {
+            renderChart(viewModel.getChart().getValue());
+        }
     }
 
     private void applyList() {
-        int fab = R.string.add_entry;
+        int action = R.string.add_entry;
+        if (section == SECTION_CHARTS) {
+            binding.navAdd.setText(action);
+            return;
+        }
         if (section == SECTION_DIARY) {
             binding.list.setLayoutManager(listLayout);
             binding.list.setAdapter(diaryAdapter);
-            fab = R.string.add_diary;
+            action = R.string.add_diary;
         } else if (section == SECTION_WARDROBE) {
             if (wardrobeTab == TAB_OUTFITS) {
                 binding.list.setLayoutManager(listLayout);
                 binding.list.setAdapter(outfitAdapter);
-                fab = R.string.wardrobe_outfit;
+                action = R.string.wardrobe_outfit;
             } else if (wardrobeTab == TAB_WISHES) {
                 binding.list.setLayoutManager(listLayout);
                 binding.list.setAdapter(wishAdapter);
-                fab = R.string.wardrobe_wish;
+                action = R.string.wardrobe_wish;
             } else {
                 binding.list.setLayoutManager(clothingGrid);
                 binding.list.setAdapter(clothingAdapter);
-                fab = R.string.wardrobe_add;
+                action = R.string.wardrobe_add;
             }
         } else {
             binding.list.setLayoutManager(listLayout);
             binding.list.setAdapter(adapter);
         }
-        binding.fab.setText(fab);
+        binding.navAdd.setText(action);
+    }
+
+    private void paintNav(TextView view, boolean selected) {
+        view.setTextColor(ContextCompat.getColor(this, selected ? R.color.income : R.color.ink_soft));
+        view.setTypeface(selected ? Typeface.create("sans-serif-medium", Typeface.NORMAL) : Typeface.SANS_SERIF);
+    }
+
+    private void setupChartPeriod() {
+        binding.chartPrev.setOnClickListener(v -> viewModel.shiftChart(-1));
+        binding.chartNext.setOnClickListener(v -> viewModel.shiftChart(1));
+        binding.chartPeriod.setOnClickListener(v -> showRangeDialog(
+                viewModel.getChartStart(),
+                viewModel.getChartEnd(),
+                viewModel::setChartRange
+        ));
+        binding.chartRangeHint.setOnClickListener(v -> showRangeDialog(
+                viewModel.getChartStart(),
+                viewModel.getChartEnd(),
+                viewModel::setChartRange
+        ));
+        binding.chartToday.setOnClickListener(v -> viewModel.goToCurrentChartMonth());
+        binding.chartType.setOnCheckedStateChangeListener((group, checkedIds) -> {
+            if (syncingChart || checkedIds.isEmpty()) {
+                return;
+            }
+            viewModel.setChartType(checkedIds.get(0) == R.id.chartIncome ? Transaction.INCOME : Transaction.EXPENSE);
+        });
+        syncChartType(viewModel.getChartType());
+    }
+
+    private void renderChart(ChartUiState state) {
+        if (state == null) {
+            return;
+        }
+        binding.chartPeriod.setText(state.periodLabel);
+        binding.chartPeriod.setContentDescription(getString(R.string.range_description, state.periodLabel));
+        binding.chartToday.setVisibility(state.showBackToToday ? View.VISIBLE : View.GONE);
+        syncChartType(state.type);
+        List<Category> categories = viewModel.currentCategories();
+        long total = 0L;
+        for (int i = 0; i < state.slices.size(); i++) {
+            total += state.slices.get(i).cents;
+        }
+        List<LabeledDonutView.Slice> drawn = new ArrayList<>();
+        StringBuilder description = new StringBuilder(state.periodLabel);
+        binding.chartRanks.removeAllViews();
+        for (int i = 0; i < state.slices.size(); i++) {
+            ChartUiState.Slice slice = state.slices.get(i);
+            Category category = Category.find(categories, slice.key);
+            String shareLabel = percent(slice.cents, total);
+            drawn.add(new LabeledDonutView.Slice(category.color, category.name + " " + shareLabel, slice.cents));
+            description.append('，').append(category.name).append(' ').append(shareLabel);
+            ItemChartRankBinding row = ItemChartRankBinding.inflate(getLayoutInflater(), binding.chartRanks, true);
+            row.name.setText(category.name + " " + getString(R.string.chart_count, slice.count) + " " + shareLabel);
+            row.amount.setText(Money.format(slice.cents));
+            GradientDrawable fill = new GradientDrawable();
+            fill.setColor(category.color);
+            row.fill.setBackground(fill);
+            long share = total;
+            long cents = slice.cents;
+            row.track.post(() -> {
+                int width = share <= 0L ? 0 : (int) (row.track.getWidth() * (cents / (double) share));
+                row.fill.getLayoutParams().width = width;
+                row.fill.requestLayout();
+            });
+        }
+        binding.donut.setSlices(drawn);
+        binding.donut.setContentDescription(description.toString());
+        binding.chartEmpty.setVisibility(state.loaded && state.slices.isEmpty() ? View.VISIBLE : View.GONE);
+    }
+
+    private void syncChartType(int type) {
+        syncingChart = true;
+        int typeId = type == Transaction.INCOME ? R.id.chartIncome : R.id.chartExpense;
+        if (binding.chartType.getCheckedChipId() != typeId) {
+            binding.chartType.check(typeId);
+        }
+        syncingChart = false;
+    }
+
+    private static String percent(long cents, long total) {
+        if (total <= 0L) {
+            return "0.0%";
+        }
+        return String.format(Locale.CHINA, "%.1f%%", cents * 100.0 / total);
     }
 
     private void openWardrobeAdd() {
@@ -369,6 +482,7 @@ public class MainActivity extends AppCompatActivity {
         if (state == null) {
             return;
         }
+        renderColorFilter(state.colors);
         clothingAdapter.submit(state.clothes, state.loaded);
         outfitAdapter.submit(state.outfits, state.loaded);
         wishAdapter.submit(state.wishes, state.loaded);
@@ -379,13 +493,24 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    private void showRangeDialog() {
+    private void showBillRangeDialog() {
+        showRangeDialog(viewModel.getRangeStart(), viewModel.getRangeEnd(), (start, end) -> {
+            viewModel.setRange(start, end);
+            diaryViewModel.setRange(start, end);
+        });
+    }
+
+    private void showRangeDialog(
+            LocalDate initialStart,
+            LocalDate initialEnd,
+            java.util.function.BiConsumer<LocalDate, LocalDate> onSave
+    ) {
         View form = getLayoutInflater().inflate(R.layout.dialog_range, null);
         TextView startValue = form.findViewById(R.id.startValue);
         TextView endValue = form.findViewById(R.id.endValue);
         TextView rangeError = form.findViewById(R.id.rangeError);
-        LocalDate[] draftStart = new LocalDate[]{viewModel.getRangeStart()};
-        LocalDate[] draftEnd = new LocalDate[]{viewModel.getRangeEnd()};
+        LocalDate[] draftStart = new LocalDate[]{initialStart};
+        LocalDate[] draftEnd = new LocalDate[]{initialEnd};
         startValue.setText(formatFullDate(draftStart[0]));
         endValue.setText(formatFullDate(draftEnd[0]));
         startValue.setOnClickListener(v -> pickRangeDate(draftStart[0], date -> {
@@ -409,8 +534,7 @@ public class MainActivity extends AppCompatActivity {
                 rangeError.setVisibility(View.VISIBLE);
                 return;
             }
-            viewModel.setRange(draftStart[0], draftEnd[0]);
-            diaryViewModel.setRange(draftStart[0], draftEnd[0]);
+            onSave.accept(draftStart[0], draftEnd[0]);
             dialog.dismiss();
         }));
         dialog.show();
@@ -530,14 +654,57 @@ public class MainActivity extends AppCompatActivity {
                 new String[]{getString(R.string.filter_all), "春", "夏", "秋", "冬"},
                 new Integer[]{0, ClothingItem.SPRING, ClothingItem.SUMMER, ClothingItem.AUTUMN, ClothingItem.WINTER}
         );
+    }
 
-        String[] colors = new String[CLOTHING_COLORS.length + 1];
-        colors[0] = getString(R.string.filter_all);
-        System.arraycopy(CLOTHING_COLORS, 0, colors, 1, CLOTHING_COLORS.length);
-        String[] colorValues = new String[colors.length];
-        colorValues[0] = "";
-        System.arraycopy(CLOTHING_COLORS, 0, colorValues, 1, CLOTHING_COLORS.length);
-        fillFilter(binding.colorFilter, colors, colorValues);
+    private void renderColorFilter(List<String> colors) {
+        if (colors == null) {
+            colors = new ArrayList<>();
+        }
+        StringBuilder joined = new StringBuilder();
+        boolean missing = !filterColor.isEmpty();
+        for (int i = 0; i < colors.size(); i++) {
+            joined.append('\n').append(colors.get(i));
+            if (filterColor.equals(colors.get(i))) {
+                missing = false;
+            }
+        }
+        String key = joined.toString();
+        if (key.equals(shownColors) && !missing) {
+            return;
+        }
+        shownColors = key;
+        if (missing) {
+            filterColor = "";
+        }
+        ChipGroup group = binding.colorFilter;
+        group.setOnCheckedStateChangeListener(null);
+        group.removeAllViews();
+        addColorChip(group, getString(R.string.filter_all), "");
+        for (int i = 0; i < colors.size(); i++) {
+            addColorChip(group, colors.get(i), colors.get(i));
+        }
+        group.setOnCheckedStateChangeListener((chips, checkedIds) -> {
+            if (checkedIds.isEmpty() || wardrobeViewModel == null) {
+                return;
+            }
+            Chip chip = chips.findViewById(checkedIds.get(0));
+            if (chip == null || !(chip.getTag() instanceof String)) {
+                return;
+            }
+            filterColor = (String) chip.getTag();
+            wardrobeViewModel.filter(filterCategory, filterSeason, filterColor);
+        });
+        if (missing) {
+            wardrobeViewModel.filter(filterCategory, filterSeason, filterColor);
+        }
+    }
+
+    private void addColorChip(ChipGroup group, String label, String value) {
+        Chip chip = filterChip(label, value);
+        group.addView(chip);
+        if (value.equals(filterColor)) {
+            chip.setChecked(true);
+        }
     }
 
     private void fillFilter(ChipGroup group, String[] labels, Object[] values) {
@@ -580,7 +747,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void showDiaryUndo(DiaryEntry snapshot) {
         Snackbar snackbar = Snackbar.make(binding.main, R.string.deleted, Snackbar.LENGTH_LONG);
-        snackbar.setAnchorView(binding.fab);
+        snackbar.setAnchorView(binding.bottomNav);
         snackbar.setActionTextColor(ContextCompat.getColor(this, R.color.income));
         snackbar.setAction(R.string.undo, v -> diaryViewModel.restore(snapshot));
         snackbar.show();
@@ -588,7 +755,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void showUndo(Transaction snapshot) {
         Snackbar snackbar = Snackbar.make(binding.main, R.string.deleted, Snackbar.LENGTH_LONG);
-        snackbar.setAnchorView(binding.fab);
+        snackbar.setAnchorView(binding.bottomNav);
         snackbar.setActionTextColor(ContextCompat.getColor(this, R.color.income));
         snackbar.setAction(R.string.undo, v -> viewModel.restore(snapshot));
         snackbar.show();

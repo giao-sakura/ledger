@@ -1,6 +1,8 @@
 package com.example.ledger.wardrobe;
 
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -31,7 +33,6 @@ public class ClothingSheet extends BottomSheetDialogFragment {
     private static final String EXTRA_CATEGORY = "category";
     private static final String EXTRA_NOTE = "note";
     private static final String[] CATEGORIES = {"外套", "内搭", "裤子", "裙子", "鞋子", "配饰"};
-    private static final String[] COLORS = {"黑", "白", "灰", "米", "卡其", "棕", "红", "橙", "黄", "绿", "蓝", "紫", "粉"};
     private static final String[] STYLES = {"休闲", "通勤", "正式", "运动", "约会", "居家"};
     private static final String[] SEASONS = {"春", "夏", "秋", "冬"};
     private static final int[] SEASON_BITS = {
@@ -63,7 +64,7 @@ public class ClothingSheet extends BottomSheetDialogFragment {
                     if (previous != null && !previous.equals(originalPath)) {
                         ClothingImages.delete(previous);
                     }
-                    ClothingImages.load(binding.photo, imagePath, currentColor());
+                    ClothingImages.load(binding.photo, imagePath, WardrobeViewModel.colorOf(binding.color.getText().toString().trim()));
                 } catch (Exception ignored) {
                     // Keep the previous photo when the picker result cannot be read.
                 }
@@ -109,13 +110,13 @@ public class ClothingSheet extends BottomSheetDialogFragment {
         binding.title.setText(existing == null ? R.string.wardrobe_add : R.string.clothing_edit);
         binding.deleteButton.setVisibility(existing == null ? View.GONE : View.VISIBLE);
         String category = existing == null ? args.getString(EXTRA_CATEGORY) : existing.category;
-        String color = existing == null ? "黑" : existing.color;
+        String color = existing == null || existing.color == null ? "" : existing.color;
         String style = existing == null ? "休闲" : existing.style;
         int seasons = existing == null ? ClothingItem.SPRING | ClothingItem.AUTUMN : existing.seasons;
         int status = existing == null ? ClothingItem.READY : existing.status;
         addChoices(binding.categories, CATEGORIES, category, true);
-        addChoices(binding.colors, COLORS, color, true);
         addChoices(binding.styles, STYLES, style, true);
+        binding.color.setText(color);
         addSeasons(seasons);
         addStatuses(status);
         if (existing != null && existing.note != null) {
@@ -129,8 +130,24 @@ public class ClothingSheet extends BottomSheetDialogFragment {
                         .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE)
                         .build()
         ));
-        binding.colors.setOnCheckedStateChangeListener((group, checkedIds) ->
-                ClothingImages.load(binding.photo, imagePath, currentColor()));
+        binding.color.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (binding == null) {
+                    return;
+                }
+                binding.color.setError(null);
+                ClothingImages.load(binding.photo, imagePath, WardrobeViewModel.colorOf(s.toString().trim()));
+            }
+        });
         binding.saveButton.setOnClickListener(v -> save());
         binding.deleteButton.setOnClickListener(v -> confirmDelete());
     }
@@ -165,8 +182,13 @@ public class ClothingSheet extends BottomSheetDialogFragment {
         ClothingItem item = new ClothingItem();
         item.id = id;
         item.imagePath = imagePath;
+        String color = binding.color.getText().toString().trim();
+        if (color.isEmpty()) {
+            binding.color.setError(getString(R.string.clothing_color_error));
+            return;
+        }
         item.category = selectedText(binding.categories, CATEGORIES[0]);
-        item.color = selectedText(binding.colors, COLORS[0]);
+        item.color = color;
         item.style = selectedText(binding.styles, STYLES[0]);
         item.seasons = selectedSeasons();
         item.status = selectedStatus();
@@ -264,9 +286,5 @@ public class ClothingSheet extends BottomSheetDialogFragment {
     private int selectedStatus() {
         Integer value = valueByChip.get(binding.statuses.getCheckedChipId());
         return value == null ? ClothingItem.READY : value;
-    }
-
-    private int currentColor() {
-        return WardrobeViewModel.colorOf(selectedText(binding.colors, COLORS[0]));
     }
 }

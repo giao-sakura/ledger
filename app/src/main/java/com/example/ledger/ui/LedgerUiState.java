@@ -3,7 +3,6 @@ package com.example.ledger.ui;
 import android.content.Context;
 
 import com.example.ledger.R;
-import com.example.ledger.data.CategoryTotal;
 import com.example.ledger.data.Money;
 import com.example.ledger.data.Transaction;
 
@@ -15,7 +14,6 @@ import java.time.format.TextStyle;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -103,17 +101,6 @@ public final class LedgerUiState {
         });
 
         List<LedgerRow> rows = new ArrayList<>();
-        if (loaded && filter == FILTER_EXPENSE) {
-            List<CategoryTotal> expenseSlices = totalsFor(all, Transaction.EXPENSE);
-            if (!expenseSlices.isEmpty()) {
-                rows.add(new LedgerRow.Charts(Transaction.EXPENSE, expenseSlices));
-            }
-        } else if (loaded && filter == FILTER_INCOME) {
-            List<CategoryTotal> incomeSlices = totalsFor(all, Transaction.INCOME);
-            if (!incomeSlices.isEmpty()) {
-                rows.add(new LedgerRow.Charts(Transaction.INCOME, incomeSlices));
-            }
-        }
         if (shown.isEmpty()) {
             if (loaded) {
                 if (all.isEmpty()) {
@@ -188,26 +175,6 @@ public final class LedgerUiState {
         );
     }
 
-    private static List<CategoryTotal> totalsFor(List<Transaction> all, int type) {
-        Map<String, Long> totals = new HashMap<>();
-        for (int i = 0; i < all.size(); i++) {
-            Transaction transaction = all.get(i);
-            if (transaction.type != type) {
-                continue;
-            }
-            Long previous = totals.get(transaction.categoryKey);
-            totals.put(transaction.categoryKey, (previous == null ? 0L : previous) + transaction.amountCents);
-        }
-        List<CategoryTotal> slices = new ArrayList<>();
-        for (Map.Entry<String, Long> entry : totals.entrySet()) {
-            if (entry.getValue() > 0L) {
-                slices.add(new CategoryTotal(entry.getKey(), entry.getValue()));
-            }
-        }
-        Collections.sort(slices, (left, right) -> Long.compare(right.cents, left.cents));
-        return slices;
-    }
-
     private static int elapsedDays(LocalDate start, LocalDate end) {
         LocalDate today = LocalDate.now();
         LocalDate countedEnd = end.isAfter(today) ? today : end;
@@ -219,6 +186,10 @@ public final class LedgerUiState {
             return Integer.MAX_VALUE;
         }
         return (int) days;
+    }
+
+    public static String formatRange(LocalDate start, LocalDate end, Context context) {
+        return rangeLabel(start, end, context);
     }
 
     private static String rangeLabel(LocalDate start, LocalDate end, Context context) {
