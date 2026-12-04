@@ -127,7 +127,27 @@ public class MainActivity extends AppCompatActivity {
         ));
 
         binding.settingsButton.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
-        adapter.setListener(transaction -> EditorSheet.open(getSupportFragmentManager(), transaction));
+        adapter.setListener(new LedgerAdapter.Listener() {
+            @Override
+            public void onTransactionClick(Transaction transaction) {
+                EditorSheet.open(getSupportFragmentManager(), transaction);
+            }
+
+            @Override
+            public void onTransactionDelete(Transaction transaction) {
+                Transaction snapshot = transaction.copy();
+                viewModel.remove(snapshot);
+                showUndo(snapshot);
+            }
+        });
+        binding.list.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(@androidx.annotation.NonNull RecyclerView recyclerView, int newState) {
+                if (newState != RecyclerView.SCROLL_STATE_IDLE) {
+                    adapter.closeRevealed();
+                }
+            }
+        });
         diaryAdapter.setListener(entry -> DiarySheet.open(getSupportFragmentManager(), entry, null));
         listLayout = new LinearLayoutManager(this);
         clothingGrid = new GridLayoutManager(this, 2);
@@ -258,6 +278,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void showSection(int next) {
         section = next;
+        adapter.closeRevealed();
         boolean ledger = next == SECTION_LEDGER;
         boolean charts = next == SECTION_CHARTS;
         boolean diary = next == SECTION_DIARY;
@@ -774,10 +795,10 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public int getSwipeDirs(RecyclerView recyclerView, RecyclerView.ViewHolder viewHolder) {
                 int position = viewHolder.getBindingAdapterPosition();
-                if (section == SECTION_WARDROBE) {
+                if (section != SECTION_DIARY) {
                     return 0;
                 }
-                boolean canSwipe = section == SECTION_DIARY ? diaryAdapter.canSwipe(position) : adapter.canSwipe(position);
+                boolean canSwipe = diaryAdapter.canSwipe(position);
                 if (!canSwipe) {
                     return 0;
                 }
@@ -787,6 +808,12 @@ public class MainActivity extends AppCompatActivity {
             @Override
             public void onSwiped(RecyclerView.ViewHolder viewHolder, int direction) {
                 int position = viewHolder.getBindingAdapterPosition();
+                if (section != SECTION_DIARY) {
+                    if (position != RecyclerView.NO_POSITION) {
+                        adapter.notifyItemChanged(position);
+                    }
+                    return;
+                }
                 if (section == SECTION_DIARY) {
                     DiaryEntry entry = diaryAdapter.entryAt(position);
                     if (entry == null) {
@@ -802,18 +829,6 @@ public class MainActivity extends AppCompatActivity {
                     });
                     return;
                 }
-                Transaction transaction = adapter.transactionAt(position);
-                if (transaction == null) {
-                    if (position != RecyclerView.NO_POSITION) {
-                        adapter.notifyItemChanged(position);
-                    }
-                    return;
-                }
-                Transaction snapshot = transaction.copy();
-                binding.list.post(() -> {
-                    viewModel.remove(snapshot);
-                    showUndo(snapshot);
-                });
             }
 
             @Override

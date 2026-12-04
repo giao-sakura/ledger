@@ -209,14 +209,11 @@
 
         <LinearLayout
             android:id="@+id/keypad"
-            android:layout_marginStart="-24dp"
-            android:layout_marginTop="16dp"
-            android:layout_marginEnd="-24dp"
-            android:layout_marginBottom="-24dp"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_keypad"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:visibility="gone">
 
             <LinearLayout
                 android:layout_width="0dp"

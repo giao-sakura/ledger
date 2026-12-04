@@ -3,6 +3,7 @@ package com.example.ledger.ui;
 import android.app.DatePickerDialog;
 import android.content.Context;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -10,6 +11,9 @@ import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.PopupWindow;
+
+import androidx.activity.OnBackPressedCallback;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -59,6 +63,8 @@ public class EditorSheet extends BottomSheetDialogFragment {
     private LocalDate selectedDate = LocalDate.now();
     private String expression = "";
     private boolean evaluated;
+    private PopupWindow calculator;
+    private boolean backHooked;
 
     public static void open(androidx.fragment.app.FragmentManager manager, @Nullable Transaction transaction) {
         EditorSheet sheet = new EditorSheet();
@@ -153,11 +159,15 @@ public class EditorSheet extends BottomSheetDialogFragment {
         binding.saveButton.setOnClickListener(v -> save());
         binding.deleteButton.setOnClickListener(v -> confirmDelete());
         binding.amountRow.setOnClickListener(v -> showCalculator());
+        binding.content.setOnClickListener(v -> hideCalculator());
         binding.note.setOnFocusChangeListener((v, hasFocus) -> {
             if (hasFocus) {
                 showSystemKeyboard();
             }
         });
+        ViewGroup keypadParent = (ViewGroup) binding.keypad.getParent();
+        keypadParent.removeView(binding.keypad);
+        binding.keypad.setVisibility(View.VISIBLE);
     }
 
     @Override
@@ -174,26 +184,94 @@ public class EditorSheet extends BottomSheetDialogFragment {
             if (dialog.getWindow() != null) {
                 dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             }
+            hookBack(dialog);
         }
     }
 
-    private void showCalculator() {
-        if (binding == null) {
+    private void hookBack(BottomSheetDialog dialog) {
+        if (backHooked) {
             return;
         }
-        binding.keypad.setVisibility(View.VISIBLE);
+        backHooked = true;
+        dialog.getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (calculator != null && calculator.isShowing()) {
+                    hideCalculator();
+                    return;
+                }
+                setEnabled(false);
+                dialog.getOnBackPressedDispatcher().onBackPressed();
+            }
+        });
+    }
+
+    private void showCalculator() {
+        if (binding == null || getDialog() == null || getDialog().getWindow() == null) {
+            return;
+        }
+        getDialog().getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
         InputMethodManager manager = inputMethod();
         if (manager != null) {
             manager.hideSoftInputFromWindow(binding.getRoot().getWindowToken(), 0);
         }
         binding.note.clearFocus();
+        if (calculator != null && calculator.isShowing()) {
+            return;
+        }
+        if (calculator == null) {
+            calculator = new PopupWindow(
+                    binding.keypad,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    false
+            );
+            calculator.setAnimationStyle(android.R.style.Animation_InputMethod);
+            calculator.setInputMethodMode(PopupWindow.INPUT_METHOD_NOT_NEEDED);
+            calculator.setFocusable(false);
+            calculator.setOutsideTouchable(false);
+            calculator.setClippingEnabled(false);
+        }
+        View decor = getDialog().getWindow().getDecorView();
+        decor.post(() -> {
+            if (binding == null || calculator == null || calculator.isShowing() || getDialog() == null) {
+                return;
+            }
+            int width = decor.getWidth();
+            binding.keypad.measure(
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            );
+            liftSheet(binding.keypad.getMeasuredHeight());
+            calculator.showAtLocation(decor, Gravity.BOTTOM, 0, 0);
+        });
+    }
+
+    private void hideCalculator() {
+        if (calculator != null && calculator.isShowing()) {
+            calculator.dismiss();
+        }
+        liftSheet(0);
+    }
+
+    private void liftSheet(int bottom) {
+        if (!(getDialog() instanceof BottomSheetDialog)) {
+            return;
+        }
+        FrameLayout sheet = getDialog().findViewById(com.google.android.material.R.id.design_bottom_sheet);
+        if (sheet != null) {
+            sheet.setPadding(0, 0, 0, bottom);
+        }
     }
 
     private void showSystemKeyboard() {
         if (binding == null) {
             return;
         }
-        binding.keypad.setVisibility(View.GONE);
+        hideCalculator();
+        if (getDialog() != null && getDialog().getWindow() != null) {
+            getDialog().getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
         binding.note.requestFocus();
         binding.note.post(() -> {
             if (binding == null) {
@@ -212,6 +290,10 @@ public class EditorSheet extends BottomSheetDialogFragment {
 
     @Override
     public void onDestroyView() {
+        if (calculator != null) {
+            calculator.dismiss();
+            calculator = null;
+        }
         binding = null;
         super.onDestroyView();
     }

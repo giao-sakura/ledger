@@ -1,7 +1,9 @@
 package com.example.ledger.ui;
 
 import android.view.LayoutInflater;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
@@ -33,11 +35,14 @@ import java.util.Objects;
 public class LedgerAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     public interface Listener {
         void onTransactionClick(Transaction transaction);
+
+        void onTransactionDelete(Transaction transaction);
     }
 
     private List<LedgerRow> rows = new ArrayList<>();
     private List<Category> categories = new ArrayList<>();
     private Listener listener;
+    private View revealedRow;
 
     public void setCategories(List<Category> categories) {
         this.categories = categories == null ? new ArrayList<>() : categories;
@@ -73,6 +78,14 @@ public class LedgerAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
         });
         this.rows = latest;
         result.dispatchUpdatesTo(this);
+    }
+
+    public void closeRevealed() {
+        if (revealedRow == null) {
+            return;
+        }
+        revealedRow.animate().translationX(0f).setDuration(160).start();
+        revealedRow = null;
     }
 
     public boolean canSwipe(int position) {
@@ -343,6 +356,11 @@ public class LedgerAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
             this.binding = binding;
         }
 
+        private float downRawX;
+        private float downRawY;
+        private float downTranslation;
+        private boolean swiping;
+
         private void bind(LedgerRow.Entry row) {
             Transaction transaction = row.transaction;
             Category category = category(transaction.categoryKey);
@@ -361,12 +379,83 @@ public class LedgerAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
             ZonedDateTime time = Instant.ofEpochMilli(transaction.occurredAt).atZone(ZoneId.systemDefault());
             binding.time.setText(String.format(Locale.CHINA, "%02d:%02d", time.getHour(), time.getMinute()));
             binding.divider.setVisibility(row.showDivider ? View.VISIBLE : View.GONE);
-            itemView.setOnClickListener(v -> {
+            binding.foreground.animate().cancel();
+            binding.foreground.setTranslationX(0f);
+            if (revealedRow == binding.foreground) {
+                revealedRow = null;
+            }
+            binding.delete.setOnClickListener(v -> {
+                binding.foreground.animate().cancel();
+                binding.foreground.setTranslationX(0f);
+                if (revealedRow == binding.foreground) {
+                    revealedRow = null;
+                }
+                if (listener != null) {
+                    listener.onTransactionDelete(transaction);
+                }
+            });
+            binding.foreground.setOnClickListener(v -> {
+                if (binding.foreground.getTranslationX() != 0f) {
+                    closeRevealed();
+                    return;
+                }
                 if (listener != null) {
                     listener.onTransactionClick(transaction);
                 }
             });
-            itemView.setContentDescription(category.name + " " + binding.amount.getText());
+            binding.foreground.setOnTouchListener((v, event) -> onSwipe(v, event));
+            binding.foreground.setContentDescription(category.name + " " + binding.amount.getText());
+        }
+
+        private boolean onSwipe(View view, MotionEvent event) {
+            int reveal = binding.delete.getWidth();
+            if (reveal <= 0) {
+                return false;
+            }
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downRawX = event.getRawX();
+                    downRawY = event.getRawY();
+                    downTranslation = view.getTranslationX();
+                    swiping = false;
+                    return false;
+                case MotionEvent.ACTION_MOVE:
+                    float dx = event.getRawX() - downRawX;
+                    float dy = event.getRawY() - downRawY;
+                    if (!swiping) {
+                        int slop = ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
+                        if (Math.abs(dx) < slop || Math.abs(dx) < Math.abs(dy)) {
+                            return false;
+                        }
+                        swiping = true;
+                        view.getParent().requestDisallowInterceptTouchEvent(true);
+                        if (revealedRow != null && revealedRow != view) {
+                            revealedRow.animate().translationX(0f).setDuration(160).start();
+                            revealedRow = null;
+                        }
+                    }
+                    float next = downTranslation + dx;
+                    if (next > 0f) {
+                        next = 0f;
+                    } else if (next < -reveal) {
+                        next = -reveal;
+                    }
+                    view.setTranslationX(next);
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    if (!swiping) {
+                        return false;
+                    }
+                    float target = view.getTranslationX() < -reveal / 2f ? -reveal : 0f;
+                    view.animate().translationX(target).setDuration(160).start();
+                    revealedRow = target == 0f ? null : view;
+                    view.getParent().requestDisallowInterceptTouchEvent(false);
+                    swiping = false;
+                    return true;
+                default:
+                    return false;
+            }
         }
     }
 
