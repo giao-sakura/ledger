@@ -52,6 +52,21 @@ public final class LedgerRepository {
         });
     }
 
+    public void insertAll(List<Transaction> transactions, Runnable after) {
+        io.execute(() -> {
+            try {
+                if (transactions != null && !transactions.isEmpty()) {
+                    dao.insertAll(transactions);
+                }
+            } catch (RuntimeException error) {
+                Log.e(TAG, "insert failed", error);
+            }
+            if (after != null) {
+                main.post(after);
+            }
+        });
+    }
+
     public void insert(Transaction transaction, Runnable after) {
         io.execute(() -> {
             try {

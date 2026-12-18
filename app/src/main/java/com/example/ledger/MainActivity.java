@@ -1,18 +1,26 @@
 package com.example.ledger;
 
 import android.app.DatePickerDialog;
+import android.content.ClipData;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.View;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.TextView;
 
 import androidx.activity.EdgeToEdge;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
@@ -32,6 +40,7 @@ import com.example.ledger.data.Money;
 import com.example.ledger.data.Transaction;
 import com.example.ledger.data.WishItem;
 import com.example.ledger.databinding.ActivityMainBinding;
+import com.example.ledger.databinding.DialogBillImportBinding;
 import com.example.ledger.databinding.ItemChartRankBinding;
 import com.example.ledger.ui.ChartUiState;
 import com.example.ledger.ui.DiaryAdapter;
@@ -43,6 +52,7 @@ import com.example.ledger.ui.LabeledDonutView;
 import com.example.ledger.ui.LedgerAdapter;
 import com.example.ledger.ui.LedgerUiState;
 import com.example.ledger.ui.LedgerViewModel;
+import com.example.ledger.ui.WechatBillParser;
 import com.example.ledger.wardrobe.ClothingAdapter;
 import com.example.ledger.wardrobe.ClothingSheet;
 import com.example.ledger.wardrobe.OutfitAdapter;
@@ -50,13 +60,20 @@ import com.example.ledger.wardrobe.OutfitSheet;
 import com.example.ledger.wardrobe.WardrobeUi;
 import com.example.ledger.wardrobe.WardrobeViewModel;
 import com.example.ledger.wardrobe.WishAdapter;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.Text;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions;
 import com.google.android.material.chip.Chip;
 import com.google.android.material.chip.ChipGroup;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.snackbar.Snackbar;
 
+import java.io.InputStream;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 
@@ -101,6 +118,15 @@ public class MainActivity extends AppCompatActivity {
     private final Paint swipePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint swipeTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private String deleteLabel;
+    private LocalDate importDate;
+    private boolean openGalleryAfterDate;
+    private final ActivityResultLauncher<Intent> billGallery =
+            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+                if (result.getResultCode() != RESULT_OK || result.getData() == null) {
+                    return;
+                }
+                readBillImages(imagesFrom(result.getData()));
+            });
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -127,6 +153,7 @@ public class MainActivity extends AppCompatActivity {
         ));
 
         binding.settingsButton.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
+        binding.importBills.setOnClickListener(v -> pickImportDate());
         adapter.setListener(new LedgerAdapter.Listener() {
             @Override
             public void onTransactionClick(Transaction transaction) {
@@ -296,6 +323,7 @@ public class MainActivity extends AppCompatActivity {
         binding.rangeHint.setVisibility(ledger || diary ? View.VISIBLE : View.GONE);
         binding.summary.setVisibility(ledger ? View.VISIBLE : View.GONE);
         binding.filterGroup.setVisibility(ledger ? View.VISIBLE : View.GONE);
+        binding.importBills.setVisibility(ledger ? View.VISIBLE : View.GONE);
         binding.wardrobePanel.setVisibility(wardrobe ? View.VISIBLE : View.GONE);
         binding.list.setVisibility(charts ? View.GONE : View.VISIBLE);
         binding.chartPanel.setVisibility(charts ? View.VISIBLE : View.GONE);
@@ -780,6 +808,255 @@ public class MainActivity extends AppCompatActivity {
         snackbar.setActionTextColor(ContextCompat.getColor(this, R.color.income));
         snackbar.setAction(R.string.undo, v -> viewModel.restore(snapshot));
         snackbar.show();
+    }
+
+    private void pickImportDate() {
+        openGalleryAfterDate = false;
+        LocalDate current = importDate == null ? LocalDate.now() : importDate;
+        DatePickerDialog picker = new DatePickerDialog(
+                this,
+                (view, year, month, day) -> {
+                    importDate = LocalDate.of(year, month + 1, day);
+                    openGalleryAfterDate = true;
+                },
+                current.getYear(),
+                current.getMonthValue() - 1,
+                current.getDayOfMonth()
+        );
+        picker.setOnDismissListener(dialog -> {
+            if (!openGalleryAfterDate || isFinishing()) {
+                return;
+            }
+            openGalleryAfterDate = false;
+            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            try {
+                billGallery.launch(intent);
+            } catch (RuntimeException ignored) {
+                Snackbar.make(binding.main, R.string.import_failed, Snackbar.LENGTH_LONG)
+                        .setAnchorView(binding.bottomNav)
+                        .show();
+            }
+        });
+        picker.show();
+    }
+
+    private List<Uri> imagesFrom(Intent data) {
+        List<Uri> uris = new ArrayList<>();
+        if (data == null) {
+            return uris;
+        }
+        ClipData clip = data.getClipData();
+        if (clip != null) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri uri = clip.getItemAt(i).getUri();
+                if (uri != null) {
+                    uris.add(uri);
+                }
+            }
+        }
+        if (uris.isEmpty() && data.getData() != null) {
+            uris.add(data.getData());
+        }
+        return uris;
+    }
+
+    private void readBillImages(List<Uri> uris) {
+        if (uris == null || uris.isEmpty() || importDate == null) {
+            return;
+        }
+        LocalDate date = importDate;
+        new Thread(() -> {
+            List<Bitmap> bitmaps = new ArrayList<>();
+            for (int i = 0; i < uris.size(); i++) {
+                Bitmap bitmap = decodeBillImage(uris.get(i));
+                if (bitmap != null) {
+                    bitmaps.add(bitmap);
+                }
+            }
+            runOnUiThread(() -> {
+                if (isFinishing()) {
+                    recycleBitmaps(bitmaps);
+                    return;
+                }
+                if (bitmaps.isEmpty()) {
+                    Snackbar.make(binding.main, R.string.import_failed, Snackbar.LENGTH_LONG)
+                            .setAnchorView(binding.bottomNav)
+                            .show();
+                    return;
+                }
+                recognizeBillImages(bitmaps, date, 0, new ArrayList<>());
+            });
+        }, "bill-import").start();
+    }
+
+    private void recycleBitmaps(List<Bitmap> bitmaps) {
+        for (int i = 0; i < bitmaps.size(); i++) {
+            bitmaps.get(i).recycle();
+        }
+    }
+
+    private Bitmap decodeBillImage(Uri uri) {
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            try (InputStream input = getContentResolver().openInputStream(uri)) {
+                BitmapFactory.decodeStream(input, null, bounds);
+            }
+            int sample = 1;
+            int largest = Math.max(bounds.outWidth, bounds.outHeight);
+            while (largest / sample > 2000) {
+                sample *= 2;
+            }
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inSampleSize = sample;
+            try (InputStream input = getContentResolver().openInputStream(uri)) {
+                return BitmapFactory.decodeStream(input, null, options);
+            }
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private void recognizeBillImages(
+            List<Bitmap> bitmaps,
+            LocalDate date,
+            int index,
+            List<WechatBillParser.Bill> collected
+    ) {
+        if (index >= bitmaps.size()) {
+            viewModel.transactionsOn(date, existing -> showBillImport(date, collected, existing));
+            return;
+        }
+        Bitmap bitmap = bitmaps.get(index);
+        InputImage image = InputImage.fromBitmap(bitmap, 0);
+        TextRecognition.getClient(new ChineseTextRecognizerOptions.Builder().build())
+                .process(image)
+                .addOnSuccessListener(this, text -> {
+                    bitmap.recycle();
+                    collected.addAll(WechatBillParser.parse(piecesOf(text), viewModel.currentCategories()));
+                    recognizeBillImages(bitmaps, date, index + 1, collected);
+                })
+                .addOnFailureListener(this, error -> {
+                    bitmap.recycle();
+                    recognizeBillImages(bitmaps, date, index + 1, collected);
+                });
+    }
+
+    private List<WechatBillParser.Piece> piecesOf(Text text) {
+        List<WechatBillParser.Piece> pieces = new ArrayList<>();
+        List<Text.TextBlock> blocks = text.getTextBlocks();
+        for (int i = 0; i < blocks.size(); i++) {
+            List<Text.Line> lines = blocks.get(i).getLines();
+            for (int j = 0; j < lines.size(); j++) {
+                Text.Line line = lines.get(j);
+                Rect box = line.getBoundingBox();
+                int height = box == null ? 0 : box.height();
+                int x = box == null ? 0 : box.centerX();
+                int y = box == null ? pieces.size() * 80 : box.centerY();
+                pieces.add(new WechatBillParser.Piece(line.getText(), x, y, height));
+            }
+        }
+        return pieces;
+    }
+
+    private void showBillImport(LocalDate date, List<WechatBillParser.Bill> bills, List<Transaction> existing) {
+        if (isFinishing()) {
+            return;
+        }
+        DialogBillImportBinding form = DialogBillImportBinding.inflate(getLayoutInflater());
+        form.importDate.setText(formatFullDate(date));
+        List<Transaction> remaining = new ArrayList<>(existing == null ? new ArrayList<>() : existing);
+        List<CheckBox> boxes = new ArrayList<>();
+        if (bills.isEmpty()) {
+            form.importEmpty.setVisibility(View.VISIBLE);
+        }
+        for (int i = 0; i < bills.size(); i++) {
+            WechatBillParser.Bill bill = bills.get(i);
+            int match = indexOfSameBill(remaining, bill);
+            boolean already = match >= 0;
+            if (already) {
+                remaining.remove(match);
+            }
+            Transaction claimed = new Transaction();
+            claimed.type = bill.type;
+            claimed.amountCents = bill.amountCents;
+            claimed.categoryKey = bill.categoryKey;
+            claimed.note = bill.note;
+            remaining.add(claimed);
+            CheckBox box = new CheckBox(this);
+            box.setText(billLabel(bill, already));
+            box.setChecked(!already);
+            box.setTextColor(ContextCompat.getColor(this, R.color.ink));
+            box.setMinHeight(Math.round(48 * getResources().getDisplayMetrics().density));
+            box.setTag(bill);
+            form.importRows.addView(box);
+            boxes.add(box);
+        }
+        new MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.import_bills_title)
+                .setView(form.getRoot())
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.save, (d, which) -> saveImportedBills(date, boxes))
+                .show();
+    }
+
+    private void saveImportedBills(LocalDate date, List<CheckBox> boxes) {
+        List<Transaction> chosen = new ArrayList<>();
+        long occurredAt = date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli();
+        for (int i = 0; i < boxes.size(); i++) {
+            CheckBox box = boxes.get(i);
+            if (!box.isChecked() || !(box.getTag() instanceof WechatBillParser.Bill)) {
+                continue;
+            }
+            WechatBillParser.Bill bill = (WechatBillParser.Bill) box.getTag();
+            Transaction transaction = new Transaction();
+            transaction.type = bill.type;
+            transaction.amountCents = bill.amountCents;
+            transaction.categoryKey = bill.categoryKey;
+            transaction.note = bill.note;
+            transaction.occurredAt = occurredAt;
+            chosen.add(transaction);
+        }
+        if (chosen.isEmpty()) {
+            Snackbar.make(binding.main, R.string.import_none, Snackbar.LENGTH_LONG)
+                    .setAnchorView(binding.bottomNav)
+                    .show();
+            return;
+        }
+        Collections.reverse(chosen);
+        viewModel.importBills(chosen, date);
+        Snackbar.make(binding.main, getString(R.string.import_done, chosen.size()), Snackbar.LENGTH_LONG)
+                .setAnchorView(binding.bottomNav)
+                .show();
+    }
+
+    private int indexOfSameBill(List<Transaction> existing, WechatBillParser.Bill bill) {
+        for (int i = 0; i < existing.size(); i++) {
+            Transaction item = existing.get(i);
+            String note = item.note == null ? "" : item.note;
+            if (item.type == bill.type
+                    && item.amountCents == bill.amountCents
+                    && bill.categoryKey.equals(item.categoryKey)
+                    && bill.note.equals(note)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private String billLabel(WechatBillParser.Bill bill, boolean already) {
+        StringBuilder label = new StringBuilder(bill.categoryName);
+        if (!bill.note.isEmpty()) {
+            label.append("  ").append(bill.note);
+        }
+        label.append("  ").append(Money.formatChange(bill.type, bill.amountCents));
+        if (already) {
+            label.append("  ").append(getString(R.string.import_existing));
+        }
+        return label.toString();
     }
 
     private void attachSwipe() {

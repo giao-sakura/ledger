@@ -4,6 +4,13 @@
     <string name="prev_month">上个月</string>
     <string name="next_month">下个月</string>
     <string name="back_to_today">回到本月</string>
+    <string name="import_bills">导入截图</string>
+    <string name="import_bills_title">导入这一天</string>
+    <string name="import_empty">没有认出账单</string>
+    <string name="import_failed">没有读到这张图</string>
+    <string name="import_existing">已有</string>
+    <string name="import_done">已导入 %1$d 笔</string>
+    <string name="import_none">没有要导入的账单</string>
     <string name="balance_label">结余</string>
     <string name="income_label">收入</string>
     <string name="expense_label">支出</string>

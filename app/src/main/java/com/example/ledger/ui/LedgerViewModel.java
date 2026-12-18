@@ -18,6 +18,7 @@ import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 
 public class LedgerViewModel extends AndroidViewModel {
     private final LedgerRepository repository;
@@ -205,6 +206,28 @@ public class LedgerViewModel extends AndroidViewModel {
         }
         chartType = type;
         publishChart();
+    }
+
+    public void transactionsOn(LocalDate date, Consumer<List<Transaction>> callback) {
+        ZoneId zone = ZoneId.systemDefault();
+        long start = date.atStartOfDay(zone).toInstant().toEpochMilli();
+        long end = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli();
+        repository.listBetween(start, end, callback);
+    }
+
+    public void importBills(List<Transaction> rows, LocalDate date) {
+        if (rows == null || rows.isEmpty() || date == null) {
+            return;
+        }
+        repository.insertAll(rows, () -> {
+            reloadChart();
+            if (date.isBefore(rangeStartDate) || date.isAfter(rangeEndDate)) {
+                YearMonth month = YearMonth.from(date);
+                setRange(month.atDay(1), month.atEndOfMonth());
+            } else {
+                reload();
+            }
+        });
     }
 
     public void save(long id, int type, long amountCents, String categoryKey, String note, long occurredAt) {

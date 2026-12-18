@@ -126,6 +126,18 @@
                 android:visibility="gone"
                 tools:visibility="visible" />
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/importBills"
+                style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center_horizontal"
+                android:minHeight="36dp"
+                android:text="@string/import_bills"
+                android:textColor="@color/income"
+                android:visibility="gone"
+                tools:visibility="visible" />
+
             <LinearLayout
                 android:id="@+id/summary"
                 android:layout_width="match_parent"
